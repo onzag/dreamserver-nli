@@ -19,20 +19,27 @@ Returns an OpenAI-style `data` array containing the one loaded model. DreamServe
 
 ## POST /de/entailment
 
-Send JSON with the advertised model ID, one statement, and an array of statements to compare against it.
+Send JSON with the advertised model ID, one `premise`, and an array of `hypotheses`. The optional `calculateReverses` selects which pairs the model evaluates.
+
+| Mode | Scored pairs | Returned fields |
+| --- | --- | --- |
+| `"no"` (default) | premise → hypothesis | forward scores |
+| `"only"` | hypothesis → premise | reverse scores |
+| `"always"` | both directions | both sets of scores |
 
 ```json
 {
   "model": "cross-encoder/nli-deberta-v3-small",
-  "statement": "Mara hid the key under the stairs at dawn.",
-  "others": [
+  "premise": "Mara hid the key under the stairs at dawn.",
+  "calculateReverses": "always",
+  "hypotheses": [
     "Mara hid the key under the stairs.",
     "Mara hid the key in the attic at dawn."
   ]
 }
 ```
 
-The response contains one row per item in `others`, in the same order. The following scores are examples.
+The response contains one row per item in `hypotheses`, in the same order. The following scores are examples.
 
 ```json
 {
@@ -44,4 +51,4 @@ The response contains one row per item in `others`, in the same order. The follo
 }
 ```
 
-The index is zero-based. `contradiction`, `entailment`, and `neutral` are softmax scores for `statement → other`. `reverseContradiction`, `reverseEntailment`, and `reverseNeutral` are the corresponding scores for `other → statement`. Both directions run together. The server processes up to 16 comparisons per model batch by default, configurable with `--batch-size`. A pair that exceeds the model's token limit returns HTTP 400 so it can't be silently scored with part of a statement missing. An unknown model ID returns HTTP 404.
+The index is zero-based. `contradiction`, `entailment`, and `neutral` are softmax scores for `premise → hypothesis`. When requested, `reverseContradiction`, `reverseEntailment`, and `reverseNeutral` are the corresponding scores for `hypothesis → premise`. The server processes up to 16 comparisons per model batch by default, configurable with `--batch-size`. A pair that exceeds the model's token limit returns HTTP 400. An invalid `calculateReverses` mode also returns HTTP 400. An unknown model ID returns HTTP 404.

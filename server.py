@@ -55,15 +55,22 @@ class Classifier:
             "max_model_len": self.max_model_len,
         }
 
-    def score(self, statement, others):
+    def score(self, premise, hypotheses, calculate_reverses="no"):
         results = []
-        for start in range(0, len(others), self.batch_size):
-            premises, hypotheses = [], []
-            for other in others[start:start + self.batch_size]:
-                premises.extend((statement, other))
-                hypotheses.extend((other, statement))
+        forward = calculate_reverses != "only"
+        reverse = calculate_reverses != "no"
+        for start in range(0, len(hypotheses), self.batch_size):
+            batch = hypotheses[start:start + self.batch_size]
+            premises_batch, hypotheses_batch = [], []
+            for hypothesis in batch:
+                if forward:
+                    premises_batch.append(premise)
+                    hypotheses_batch.append(hypothesis)
+                if reverse:
+                    premises_batch.append(hypothesis)
+                    hypotheses_batch.append(premise)
 
-            inputs = self.tokenizer(premises, hypotheses, padding=True, return_tensors="pt")
+            inputs = self.tokenizer(premises_batch, hypotheses_batch, padding=True, return_tensors="pt")
             if inputs["input_ids"].shape[-1] > self.max_model_len:
                 raise RequestError(400, f"A text pair exceeds the model limit of {self.max_model_len} tokens.")
 
@@ -71,17 +78,16 @@ class Classifier:
                 logits = self.model(**inputs.to(self.device)).logits
                 scores = logits.float().softmax(dim=-1).tolist()
 
-            for offset in range(0, len(scores), 2):
-                forward, reverse = scores[offset:offset + 2]
-                results.append({
-                    "index": start + offset // 2,
-                    "contradiction": forward[self.label_ids["contradiction"]],
-                    "entailment": forward[self.label_ids["entailment"]],
-                    "reverseEntailment": reverse[self.label_ids["entailment"]],
-                    "neutral": forward[self.label_ids["neutral"]],
-                    "reverseContradiction": reverse[self.label_ids["contradiction"]],
-                    "reverseNeutral": reverse[self.label_ids["neutral"]],
-                })
+            rows = iter(scores)
+            for index in range(start, start + len(batch)):
+                result = {"index": index}
+                if forward:
+                    row = next(rows)
+                    result.update({label: row[i] for label, i in self.label_ids.items()})
+                if reverse:
+                    row = next(rows)
+                    result.update({"reverse" + label.capitalize(): row[i] for label, i in self.label_ids.items()})
+                results.append(result)
         return results
 
 
@@ -133,9 +139,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            statement, others = self.read_entailment_request()
+            premise, hypotheses, calculate_reverses = self.read_entailment_request()
             started = perf_counter()
-            results = self.classifier.score(statement, others)
+            results = self.classifier.score(premise, hypotheses, calculate_reverses)
             LOGGER.info("Scored %d comparison(s) in %.3fs", len(results), perf_counter() - started)
             body = {"model": self.classifier.model_id, "results": results}
         except RequestError as error:
@@ -172,12 +178,15 @@ class Handler(BaseHTTPRequestHandler):
         if model != self.classifier.model_id:
             raise RequestError(404, f"Model not available. Loaded model: {self.classifier.model_id}")
 
-        statement, others = body.get("statement"), body.get("others")
-        if not isinstance(statement, str) or not statement.strip():
-            raise RequestError(400, "statement must be a non-empty string.")
-        if not isinstance(others, list) or any(not isinstance(text, str) or not text.strip() for text in others):
-            raise RequestError(400, "others must be an array of non-empty strings.")
-        return statement, others
+        premise, hypotheses = body.get("premise"), body.get("hypotheses")
+        if not isinstance(premise, str) or not premise.strip():
+            raise RequestError(400, "premise must be a non-empty string.")
+        if not isinstance(hypotheses, list) or any(not isinstance(text, str) or not text.strip() for text in hypotheses):
+            raise RequestError(400, "hypotheses must be an array of non-empty strings.")
+        calculate_reverses = body.get("calculateReverses", "no")
+        if calculate_reverses not in ("no", "only", "always"):
+            raise RequestError(400, "calculateReverses must be 'no', 'only', or 'always'.")
+        return premise, hypotheses, calculate_reverses
 
 
 def main():
