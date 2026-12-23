@@ -53,6 +53,13 @@ class Classifier:
             "defaultEntailment": True,
             "supportedLanguages": self.languages,
             "max_model_len": self.max_model_len,
+            "ranges": {
+                "one": 1,
+                "strong": 0.7,
+                "medium": 0.5,
+                "weak": 0.3,
+                "zero": 0,
+            }
         }
 
     def score(self, premise, hypotheses, calculate_reverses="no"):
